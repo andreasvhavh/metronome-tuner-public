@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Metronome + Tuner</title>
+<meta name="theme-color" content="#0f0f0f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<style>
+:root { --bg:#0f0f0f; --card:#1a1a1a; --accent:#3ef0ff; --text:#f4e8ff; --dim:#888; }
+* { box-sizing:border-box; margin:0; padding:0; }
+body { font-family: system-ui, -apple-system, sans-serif; background:var(--bg); color:var(--text); min-height:100vh; padding:16px; display:flex; flex-direction:column; gap:20px; }
+h1 { font-size:1.4rem; text-align:center; font-weight:600; }
+.card { background:var(--card); border-radius:16px; padding:20px; }
+label { display:block; font-size:0.85rem; color:var(--dim); margin-bottom:6px; }
+.bpm-display { font-size:4.5rem; font-weight:700; text-align:center; color:var(--accent); line-height:1; }
+input[type=range] { width:100%; accent-color:var(--accent); height:8px; }
+.row { display:flex; gap:12px; margin-top:16px; }
+button { flex:1; background:#222; border:none; color:var(--text); padding:16px; border-radius:12px; font-size:1.1rem; font-weight:600; }
+button.active { background:var(--accent); color:#000; }
+.beats { display:flex; justify-content:center; gap:10px; margin-top:16px; }
+.beat { width:18px; height:18px; border-radius:50%; background:#333; }
+.beat.on { background:var(--accent); }
+.tuner-note { font-size:5rem; font-weight:700; text-align:center; color:var(--accent); }
+.cents { text-align:center; font-size:1.2rem; color:var(--dim); margin:8px 0; }
+.needle-wrap { height:8px; background:#222; border-radius:4px; position:relative; margin:12px 0; }
+.needle { position:absolute; top:-4px; width:4px; height:16px; background:var(--accent); border-radius:2px; left:50%; transform:translateX(-50%); transition:left 0.05s; }
+.hint { font-size:0.75rem; color:var(--dim); text-align:center; margin-top:8px; }
+</style>
+</head>
+<body>
+<h1>Metronome + Tuner</h1>
+
+<div class="card">
+  <div class="bpm-display" id="bpm">120</div>
+  <label>BPM</label>
+  <input type="range" id="bpmSlider" min="40" max="240" value="120">
+  <div class="row">
+    <button id="playBtn">Play</button>
+    <button id="tapBtn">Tap</button>
+  </div>
+  <div class="beats" id="beats"></div>
+</div>
+
+<div class="card">
+  <div class="tuner-note" id="note">—</div>
+  <div class="cents" id="cents">cents</div>
+  <div class="needle-wrap"><div class="needle" id="needle"></div></div>
+  <button id="tunerBtn">Start Tuner</button>
+  <div class="hint">Allow microphone access when prompted</div>
+</div>
+
+<div class="hint">Add to Home Screen via Chrome menu for offline use</div>
+
+<script>
+const bpmEl = document.getElementById('bpm);
+const slider = document.getElementById('bpmSlider);
+const playBtn = document.getElementById('playBtn);
+const tapBtn = document.getElementById('tapBtn);
+const beatsEl = document.getElementById('beats);
+const noteEl = document.getElementById('note);
+const centsEl = document.getElementById('cents);
+const needle = document.getElementById('needle);
+const tunerBtn = document.getElementById('tunerBtn);
+
+let bpm = 120;
+let playing = false;
+let interval = null;
+let beat = 0;
+let taps = [];
+let audioCtx, osc, gain;
+
+// Metronome
+function updateBPM(v) {
+  bpm = +v;
+  bpmEl.textContent = bpm;
+  if (playing) restart();
+}
+slider.oninput = e => updateBPM(e.target.value);
+
+function makeBeats() {
+  beatsEl.innerHTML = '';
+  for (let i = 0; i < 4; i++) {
+    const d = document.createElement('div);
+    d.className = 'beat';
+    beatsEl.appendChild(d);
+  }
+}
+makeBeats();
+
+function tick() {
+  const beats = beatsEl.children;
+  for (let b of beats) b.classList.remove('on);
+  beats[beat % 4].classList.add('on);
+  if (osc) {
+    osc.frequency.value = beat % 4 === 0 ? 1200 : 800;
+    gain.gain.setValueAtTime(0.3, audioCtx.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.08);
+  }
+  beat++;
+}
+
+function startAudio() {
+  if (!audioCtx) {
+    audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    osc = audioCtx.createOscillator();
+    gain = audioCtx.createGain();
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    osc.start();
+    gain.gain.value = 0;
+  }
+}
+
+function restart() {
+  clearInterval(interval);
+  interval = setInterval(tick, 60000 / bpm);
+}
+
+playBtn.onclick = () => {
+  startAudio();
+  if (playing) {
+    clearInterval(interval);
+    playing = false;
+    playBtn.textContent = 'Play';
+    playBtn.classList.remove('active);
+  } else {
+    beat = 0;
+    tick();
+    restart();
+    playing = true;
+    playBtn.textContent = 'Stop';
+    playBtn.classList.add('active);
+  }
+);
+
+tapBtn.onclick = () => {
+  const now = performance.now();
+  taps.push(now);
+  if (taps.length > 4) taps.shift();
+  if (taps.length >= 2) {
+    const diffs = [];
+    for (let i = 1; i < taps.length; i++) diffs.push(taps[i] - taps[i-1]);
+    const avg = diffs.reduce((a,b)=>a+b,0) / diffs.length;
+    const newBpm = Math.round(60000 / avg);
+    if (newBpm >= 40 && newBpm <= 240) {
+      bpm = newBpm;
+      slider.value = bpm;
+      updateBPM(bpm);
+    }
+  }
+);
+
+// Tuner
+let analyser, stream, tunerRunning = false;
+const notes = ['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'];
+
+async function startTuner() {
+  if (tunerRunning) {
+    stream?.getTracks().forEach(t => t.stop());
+    tunerRunning = false;
+    tunerBtn.textContent = 'Start Tuner';
+    noteEl.textContent = '—';
+    centsEl.textContent = 'cents';
+    needle.style.left = '50%';
+    return;
+  }
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!audioCtx) startAudio();
+    const source = audioCtx.createMediaStreamSource(stream);
+    analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 2048;
+    source.connect(analyser);
+    tunerRunning = true;
+    tunerBtn.textContent = 'Stop Tuner';
+    detect();
+  } catch (e) {
+    alert('Microphone access denied);
+  }
+}
+tunerBtn.onclick = startTuner;
+
+function detect() {
+  if (!tunerRunning) return;
+  const buf = new Float32Array(analyser.fftSize);
+  analyser.getFloatTimeDomainData(buf);
+  const freq = autoCorrelate(buf, audioCtx.sampleRate);
+  if (freq > 50 && freq < 2000) {
+    const noteNum = 12 * Math.log2(freq / 440) + 69;
+    const note = notes[Math.round(noteNum) % 12];
+    const octave = Math.floor(noteNum / 12) - 1;
+    const cents = Math.round((noteNum - Math.round(noteNum)) * 100);
+    noteEl.textContent = note + octave;
+    centsEl.textContent = (cents > 0 ? '+' : '') + cents + ' cents';
+    needle.style.left = (50 + cents * 0.4) + '%';
+  }
+  requestAnimationFrame(detect);
+}
+
+function autoCorrelate(buf, sampleRate) {
+  let SIZE = buf.length;
+  let rms = 0;
+  for (let i = 0; i < SIZE; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / SIZE);
+  if (rms < 0.01) return -1;
+
+  let r1 = 0, r2 = SIZE - 1, thres = 0.2;
+  for (let i = 0; i < SIZE / 2; i++) if (Math.abs(buf[i]) < thres) { r1 = i; break; }
+  for (let i = 1; i < SIZE / 2; i++) if (Math.abs(buf[SIZE - i]) < thres) { r2 = SIZE - i; break; }
+
+  buf = buf.slice(r1, r2);
+  SIZE = buf.length;
+
+  const c = new Array(SIZE).fill(0);
+  for (let i = 0; i < SIZE; i++)
+    for (let j = 0; j < SIZE - i; j++)
+      c[i] = c[i] + buf[j] * buf[j + i];
+
+  let d = 0; while (c[d] > c[d + 1]) d++;
+  let maxval = -1, maxpos = -1;
+  for (let i = d; i < SIZE; i++) {
+    if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
+  }
+  let T0 = maxpos;
+  const x1 = c[T0 - 1], x2 = c[T0], x3 = c[T0 + 1];
+  const a = (x1 + x3 - 2 * x2) / 2;
+  const b = (x3 - x1) / 2;
+  if (a) T0 = T0 - b / (2 * a);
+  return sampleRate / T0;
+}
+</script>
+</body>
+</html>
